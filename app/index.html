@@ -4,76 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>DealCheck — Black Friday deals, checked by hand</title>
-<meta name="description" content="Black Friday 2026 deals checked by hand on 27 November 2026: real prices, real stores, and an honest verdict on whether each one is really a deal.">
+<meta name="description" content="32 Black Friday deals across 5 stores, every price checked by hand on 28 November 2026 and rated honestly: TRUE DEAL, Good, Modest, or Routine.">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<header class="top">
-  <div class="wrap top-in">
-    <a class="brand" href="index.html"><span class="mark">✓</span> DealCheck</a>
-    <p class="tagline">Black Friday deals, checked by hand.</p>
-    <p class="dateline">Friday 27 November 2026 · Prices checked today</p>
-  </div>
-</header>
-
-<main class="wrap">
-  <section class="controls" aria-label="Search and filters">
-    <input id="search" type="search" placeholder="Search deals — try “headphones”…" aria-label="Search deals" autocomplete="off">
-    <div class="filters">
-      <label>Category
-        <select id="catFilter"><option value="">All categories</option></select>
-      </label>
-      <label>Store
-        <select id="storeFilter"><option value="">All stores</option></select>
-      </label>
-      <label>Min. discount
-        <select id="minFilter">
-          <option value="0">Any discount</option>
-          <option value="20">20% off or more</option>
-          <option value="30">30% off or more</option>
-          <option value="40">40% off or more</option>
-          <option value="50">50% off or more</option>
-        </select>
-      </label>
-      <label>Sort by
-        <select id="sortFilter">
-          <option value="verdict">Best verdict first</option>
-          <option value="discount">Biggest discount</option>
-          <option value="saving">Biggest saving ($)</option>
-          <option value="price">Lowest price</option>
-        </select>
-      </label>
-    </div>
-    <p class="count" id="count"></p>
-    <p class="active" id="activeFilters"></p>
-  </section>
-
-  <section class="stats" id="stats" aria-label="Deal statistics"></section>
-
-  <section id="detail" class="detail" hidden></section>
-
-  <section id="grid" class="grid" aria-label="Deals"></section>
-  <p id="empty" class="empty" hidden>No deals match those filters. Loosen the discount or clear the search.</p>
-</main>
-
-<footer class="wrap foot">
-  <h2>How we check a deal</h2>
-  <p>Every price on this page was read by hand on 27 November 2026 at the store
-  itself or in a deals source that names the store — the source is printed on
-  every card, with the time it was checked. The discount is always computed
-  from the two prices shown, and the verdict is our own call: a deep cut off a
-  price we could corroborate earns <strong>REAL DEAL</strong>; a cut off a list
-  price nobody can corroborate, or a small cut, earns a lower tier. Two deals
-  on this page are marked ROUTINE on purpose — a finder that calls everything
-  a great deal is not checking anything.</p>
-  <p>Prices change fast on Black Friday. Verify the price at the store before
-  you buy. DealCheck is not affiliated with Amazon, Best Buy, Walmart or
-  Nintendo, and uses no store's logo or artwork.</p>
-</footer>
-
-<script src="deals.js"></script>
-<script src="verdict.js"></script>
-<script src="icons.js"></script>
-<script src="main.js"></script>
+<div id="app"></div>
+<script type="module" src="main.js"></script>
 </body>
 </html>

@@ -1,246 +1,466 @@
-// main.js — renders the finder, runs its search and filters, and shows
-// one deal's detail page on a hash route. No network: every deal comes
-// from deals.js, every verdict from verdict.js, every icon from icons.js.
-(function () {
-  var grid = document.getElementById("grid");
-  var detail = document.getElementById("detail");
-  var empty = document.getElementById("empty");
-  var countEl = document.getElementById("count");
-  var activeEl = document.getElementById("activeFilters");
-  var statsEl = document.getElementById("stats");
-  var searchEl = document.getElementById("search");
-  var catEl = document.getElementById("catFilter");
-  var storeEl = document.getElementById("storeFilter");
-  var minEl = document.getElementById("minFilter");
-  var sortEl = document.getElementById("sortFilter");
+// main.js — one job: render the deal finder and make its search and filters work.
+// All numbers come from verdict.js, all cross-store rows from compare.js, all
+// deals from deals.js. Nothing is fetched from the network; the site is its
+// own files. Filter state lives in the URL so a view can be linked to:
+//   ?q=…&tier=…&cat=…&store=…&min=…&sort=…   and   #/deal/<id>
 
-  function esc(s) {
-    return String(s)
-      .replace(/&/g, "&amp;")
-      .replace(/</g, "&lt;")
-      .replace(/>/g, "&gt;")
-      .replace(/"/g, "&quot;");
-  }
+import { DEALS, CHECKED, CHECKED_DATE } from "./deals.js";
+import {
+  TIERS,
+  dollarsSaved,
+  pctOff,
+  money,
+  tierCounts,
+  totalSavings,
+  medianPct,
+  bestPct,
+  storeCount,
+  topSavings,
+  biggestSave,
+  categoryMedians,
+  tierClass,
+} from "./verdict.js";
+import { compareRows, bestPriceLine, moreLikeThis } from "./compare.js";
 
-  // Fill the category and store selects from the data itself.
-  var categories = [];
-  var stores = [];
-  DEALS.forEach(function (d) {
-    if (categories.indexOf(d.category) === -1) categories.push(d.category);
-    if (stores.indexOf(d.store) === -1) stores.push(d.store);
-  });
-  categories.sort();
-  stores.sort();
-  categories.forEach(function (c) {
-    var o = document.createElement("option");
-    o.value = c;
-    o.textContent = c;
-    catEl.appendChild(o);
-  });
-  stores.forEach(function (s) {
-    var o = document.createElement("option");
-    o.value = s;
-    o.textContent = s;
-    storeEl.appendChild(o);
-  });
+const app = document.getElementById("app");
 
-  // Stats strip: deals, stores, median discount, best discount.
-  var pcts = DEALS.map(discountPct).sort(function (a, b) {
-    return a - b;
-  });
-  var median = Math.round((pcts[8] + pcts[9]) / 2);
-  var best = pcts[pcts.length - 1];
-  statsEl.innerHTML =
-    '<div class="stat"><b>' + DEALS.length + '</b><span>deals checked today</span></div>' +
-    '<div class="stat"><b>' + stores.length + '</b><span>stores</span></div>' +
-    '<div class="stat"><b>&minus;' + median + '%</b><span>median discount</span></div>' +
-    '<div class="stat"><b>&minus;' + best + '%</b><span>best discount</span></div>';
+function esc(s) {
+  return String(s)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
 
-  function cardHtml(d) {
-    var v = verdictOf(d);
-    var pct = discountPct(d);
-    return (
-      '<article class="card" data-id="' + d.id + '">' +
-      '<div class="icon">' + (ICONS[d.icon] || "") + "</div>" +
-      "<h3>" + esc(d.name) + "</h3>" +
-      '<span class="store-pill">' + esc(d.store) + "</span>" +
-      '<div class="prices"><span class="sale">' + formatPrice(d.sale) + "</span>" +
-      '<span class="usual">' + formatPrice(d.usual) + "</span>" +
-      '<span class="off">&minus;' + pct + "%</span></div>" +
-      '<span class="verdict ' + v.cls + '">' + v.label + "</span>" +
-      '<p class="reason">' + esc(d.reason) + "</p>" +
-      (d.note ? '<p class="note">' + esc(d.note) + "</p>" : "") +
-      "<p class=\"meta\">Checked " + esc(d.checked) + "<br>Source: " + esc(d.source) + "</p>" +
-      '<a class="store-link" href="' + esc(d.url) + '" target="_blank" rel="noopener">View at ' + esc(d.store) + " &rarr;</a>" +
-      "</article>"
-    );
-  }
+function readState() {
+  const params = new URLSearchParams(window.location.search);
+  const hash = window.location.hash || "";
+  const dealId = hash.startsWith("#/deal/") ? hash.slice(7) : "";
+  return {
+    q: params.get("q") || "",
+    tier: params.get("tier") || "",
+    cat: params.get("cat") || "",
+    store: params.get("store") || "",
+    min: parseInt(params.get("min") || "0", 10) || 0,
+    sort: params.get("sort") || "save",
+    dealId,
+  };
+}
 
-  function compareHtml(d) {
-    if (!d.compare) return "";
-    var cheapest = Math.min.apply(
-      null,
-      d.compare.map(function (c) {
-        return c.price;
-      })
-    );
-    var rows = d.compare
-      .map(function (c) {
-        var best = c.price === cheapest ? ' class="best"' : "";
-        return (
-          "<tr><td>" + esc(c.store) + "</td><td" + best + ">" +
-          formatPrice(c.price) + (c.price === cheapest ? " — lowest" : "") +
-          "</td></tr>"
-        );
-      })
-      .join("");
-    return (
-      '<table class="compare"><caption>Same product at other stores</caption>' +
-      "<tr><th>Store</th><th>Price</th></tr>" +
-      rows +
-      "</table>"
-    );
-  }
+function writeState(state) {
+  const params = new URLSearchParams();
+  if (state.q) params.set("q", state.q);
+  if (state.tier) params.set("tier", state.tier);
+  if (state.cat) params.set("cat", state.cat);
+  if (state.store) params.set("store", state.store);
+  if (state.min) params.set("min", String(state.min));
+  if (state.sort && state.sort !== "save") params.set("sort", state.sort);
+  const query = params.toString();
+  const url = window.location.pathname + (query ? "?" + query : "") + window.location.hash;
+  window.history.replaceState(null, "", url);
+}
 
-  function showDetail(id) {
-    var d = null;
-    DEALS.forEach(function (x) {
-      if (x.id === id) d = x;
-    });
-    if (!d) {
-      detail.hidden = true;
-      grid.hidden = false;
-      return;
+function applyFilters(deals, state) {
+  const q = state.q.trim().toLowerCase();
+  let list = deals.filter((d) => {
+    if (state.tier && d.verdict !== state.tier) return false;
+    if (state.cat && d.category !== state.cat) return false;
+    if (state.store && d.store !== state.store) return false;
+    if (state.min && pctOff(d) < state.min) return false;
+    if (q) {
+      const hay = (d.name + " " + d.category + " " + d.store + " " + d.verdict).toLowerCase();
+      if (!hay.includes(q)) return false;
     }
-    var v = verdictOf(d);
-    var pct = discountPct(d);
-    detail.innerHTML =
-      '<a class="back" href="#">&larr; Back to all deals</a>' +
-      '<span class="store-pill">' + esc(d.store) + " · " + esc(d.category) + "</span>" +
-      "<h2>" + esc(d.name) + "</h2>" +
-      '<div class="prices"><span class="sale">' + formatPrice(d.sale) + "</span>" +
-      '<span class="usual">' + formatPrice(d.usual) + "</span>" +
-      '<span class="off">&minus;' + pct + "%</span></div>" +
-      '<span class="verdict ' + v.cls + '">' + v.label + "</span>" +
-      '<p class="reason">' + esc(d.reason) + "</p>" +
-      (d.note ? '<p class="note">' + esc(d.note) + "</p>" : "") +
-      compareHtml(d) +
-      "<p class=\"meta\">Checked " + esc(d.checked) + "<br>Source: " + esc(d.source) +
-      "<br>Usual price is the store's own list price unless the reason says otherwise. " +
-      "Prices change — verify at the store before you buy.</p>" +
-      '<a class="store-link" href="' + esc(d.url) + '" target="_blank" rel="noopener">View at ' + esc(d.store) + " &rarr;</a>";
-    detail.hidden = false;
-    grid.hidden = true;
-    empty.hidden = true;
-    window.scrollTo(0, 0);
+    return true;
+  });
+  const bySave = (a, b) => dollarsSaved(b) - dollarsSaved(a);
+  const byPct = (a, b) => pctOff(b) - pctOff(a);
+  const byLow = (a, b) => a.sale - b.sale;
+  const byHigh = (a, b) => b.sale - a.sale;
+  const byName = (a, b) => a.name.localeCompare(b.name);
+  if (state.sort === "pct") list = [...list].sort(byPct);
+  else if (state.sort === "low") list = [...list].sort(byLow);
+  else if (state.sort === "high") list = [...list].sort(byHigh);
+  else if (state.sort === "name") list = [...list].sort(byName);
+  else list = [...list].sort(bySave);
+  return list;
+}
+
+function badgeHTML(deal) {
+  return (
+    '<span class="badge ' +
+    tierClass(deal.verdict) +
+    '">' +
+    esc(deal.verdict) +
+    " · " +
+    pctOff(deal) +
+    "% off</span>"
+  );
+}
+
+function cardHTML(deal) {
+  return (
+    '<article class="card">' +
+    badgeHTML(deal) +
+    '<h3><a href="#/deal/' +
+    esc(deal.id) +
+    '">' +
+    esc(deal.name) +
+    "</a></h3>" +
+    '<p class="meta">' +
+    esc(deal.category) +
+    " · " +
+    esc(deal.store) +
+    " · " +
+    esc(deal.checked) +
+    "</p>" +
+    '<p class="price"><strong>' +
+    money(deal.sale) +
+    "</strong> <s>was " +
+    money(deal.usual) +
+    "</s></p>" +
+    '<p class="bottom"><span class="save">You save ' +
+    money(dollarsSaved(deal)) +
+    '</span><a class="view" href="' +
+    esc(deal.url) +
+    '" target="_blank" rel="noopener">View at ' +
+    esc(deal.store) +
+    " →</a></p>" +
+    "</article>"
+  );
+}
+
+function chartHTML() {
+  const rows = categoryMedians(DEALS).slice(0, 6);
+  let html = '<section class="chart"><h2>Where the discounts really are</h2>';
+  for (const r of rows) {
+    html +=
+      '<div class="bar-row"><span class="bar-label">' +
+      esc(r.category) +
+      '</span><span class="bar-track"><span class="bar-fill" style="width:' +
+      Math.min(100, Math.round((r.median / 70) * 100)) +
+      '%"></span></span><span class="bar-value">' +
+      r.median +
+      "% median · " +
+      r.count +
+      (r.count === 1 ? " deal" : " deals") +
+      "</span></div>";
   }
+  html += "</section>";
+  return html;
+}
 
-  function readParams() {
-    var p = new URLSearchParams(window.location.search);
-    return {
-      q: p.get("q") || "",
-      cat: p.get("category") || "",
-      store: p.get("store") || "",
-      min: parseInt(p.get("min") || "0", 10) || 0,
-      sort: p.get("sort") || "verdict",
-    };
+function spotlightHTML() {
+  const d = biggestSave(DEALS);
+  return (
+    '<section class="spotlight"><h2>Biggest deal of the day</h2>' +
+    '<p class="spot-name"><a href="#/deal/' +
+    esc(d.id) +
+    '">' +
+    esc(d.name) +
+    "</a></p>" +
+    '<p class="spot-price"><strong>' +
+    money(d.sale) +
+    "</strong> <s>was " +
+    money(d.usual) +
+    '</s> <span class="save">You save ' +
+    money(dollarsSaved(d)) +
+    "</span></p>" +
+    '<p class="spot-meta">' +
+    esc(d.store) +
+    " · checked " +
+    esc(d.checked) +
+    " · via " +
+    esc(d.source) +
+    "</p>" +
+    '<a class="view" href="' +
+    esc(d.url) +
+    '" target="_blank" rel="noopener">View at ' +
+    esc(d.store) +
+    " →</a>" +
+    "</section>"
+  );
+}
+
+function topFiveHTML() {
+  const top = topSavings(DEALS, 5);
+  let html = '<section class="topfive"><h2>Top 5 biggest dollar savings</h2><p>';
+  const items = top.map(
+    (d) => esc(d.name) + " — " + money(dollarsSaved(d))
+  );
+  html += items.join(" · ");
+  html += "</p></section>";
+  return html;
+}
+
+function controlsHTML(state) {
+  const cats = [...new Set(DEALS.map((d) => d.category))].sort();
+  const stores = [...new Set(DEALS.map((d) => d.store))].sort();
+  const counts = tierCounts(DEALS);
+  let html = '<section class="controls">';
+  html +=
+    '<input id="q" type="search" placeholder="Search deals, stores, categories…" value="' +
+    esc(state.q) +
+    '" aria-label="Search deals">';
+  html += '<select id="cat" aria-label="Category"><option value="">All categories</option>';
+  for (const c of cats) {
+    html +=
+      '<option value="' +
+      esc(c) +
+      '"' +
+      (state.cat === c ? " selected" : "") +
+      ">" +
+      esc(c) +
+      "</option>";
   }
+  html += '</select><select id="store" aria-label="Store"><option value="">All stores</option>';
+  for (const s of stores) {
+    html +=
+      '<option value="' +
+      esc(s) +
+      '"' +
+      (state.store === s ? " selected" : "") +
+      ">" +
+      esc(s) +
+      "</option>";
+  }
+  html += '</select><select id="min" aria-label="Minimum discount">';
+  const mins = [
+    [0, "Any discount"],
+    [20, "20% off or more"],
+    [40, "40% off or more"],
+    [50, "50% off or more"],
+  ];
+  for (const [v, label] of mins) {
+    html +=
+      '<option value="' +
+      v +
+      '"' +
+      (state.min === v ? " selected" : "") +
+      ">" +
+      label +
+      "</option>";
+  }
+  html += '</select><select id="sort" aria-label="Sort">';
+  const sorts = [
+    ["save", "Biggest $ saved"],
+    ["pct", "Biggest % off"],
+    ["low", "Lowest price"],
+    ["high", "Highest price"],
+    ["name", "Name A–Z"],
+  ];
+  for (const [v, label] of sorts) {
+    html +=
+      '<option value="' +
+      v +
+      '"' +
+      (state.sort === v ? " selected" : "") +
+      ">" +
+      label +
+      "</option>";
+  }
+  html += "</select></section>";
+  html += '<div class="chips" role="group" aria-label="Verdict filter">';
+  html +=
+    '<button class="chip' +
+    (state.tier === "" ? " active" : "") +
+    '" data-tier="">All (' +
+    DEALS.length +
+    ")</button>";
+  for (const t of TIERS) {
+    html +=
+      '<button class="chip' +
+      (state.tier === t ? " active" : "") +
+      '" data-tier="' +
+      esc(t) +
+      '">' +
+      esc(t) +
+      " (" +
+      counts[t] +
+      ")</button>";
+  }
+  html += "</div>";
+  return html;
+}
 
-  function applyFilters() {
-    var q = searchEl.value.trim().toLowerCase();
-    var cat = catEl.value;
-    var store = storeEl.value;
-    var min = parseInt(minEl.value, 10) || 0;
-    var sort = sortEl.value;
+function renderList(state) {
+  const counts = tierCounts(DEALS);
+  const total = totalSavings(DEALS);
+  const med = medianPct(DEALS);
+  const best = bestPct(DEALS);
+  let html = "<header>";
+  html += "<h1>DealCheck</h1>";
+  html +=
+    "<p>Black Friday deals, checked by hand at the store or a named tracker. " +
+    esc(CHECKED_DATE) +
+    " · Prices checked " +
+    esc(CHECKED) +
+    " · " +
+    DEALS.length +
+    " deals · " +
+    storeCount(DEALS) +
+    " stores</p>";
+  html += "</header>";
+  html += '<section class="stats">';
+  html += "<div><strong>" + DEALS.length + "</strong><span>deals</span></div>";
+  html += "<div><strong>" + storeCount(DEALS) + "</strong><span>stores</span></div>";
+  html += "<div><strong>" + money(total) + "</strong><span>total savings</span></div>";
+  html += "<div><strong>−" + med + "%</strong><span>median discount</span></div>";
+  html += "<div><strong>−" + best + "%</strong><span>best discount</span></div>";
+  html += "</section>";
+  html += '<div class="insights">' + chartHTML() + spotlightHTML() + "</div>";
+  html += topFiveHTML();
+  html += controlsHTML(state);
+  html += '<p id="count" class="count"></p><div id="grid" class="grid"></div>';
+  html +=
+    '<footer><p>How we check prices: every price on this page was read from a named deals tracker that names the store, on the morning of ' +
+    esc(CHECKED_DATE) +
+    ". Store links go to each store's search for the product. No prices were invented; deals that could not be confirmed today were left out. Sources: 9to5Toys, 9to5Mac, 9to5Google, DealNews, PhoneArena, AppleInsider, CNN Underscored, The Shortcut, MacRumors, Tom's Guide, PopSci, Koupon, FlashDealFeed, Hunker.</p></footer>";
+  app.innerHTML = html;
+  bindControls(state);
+  updateGrid(state);
+}
 
-    var list = DEALS.filter(function (d) {
-      if (q) {
-        var hay = (d.name + " " + d.store + " " + d.category).toLowerCase();
-        if (hay.indexOf(q) === -1) return false;
+function updateGrid(state) {
+  const list = applyFilters(DEALS, state);
+  const count = document.getElementById("count");
+  const grid = document.getElementById("grid");
+  if (!count || !grid) return;
+  const tierNote = state.tier ? " — " + state.tier + " first" : "";
+  count.textContent = list.length + " of " + DEALS.length + " deals" + tierNote;
+  grid.innerHTML = list.map(cardHTML).join("");
+}
+
+function bindControls(state) {
+  const q = document.getElementById("q");
+  const cat = document.getElementById("cat");
+  const store = document.getElementById("store");
+  const min = document.getElementById("min");
+  const sort = document.getElementById("sort");
+  if (q) {
+    q.addEventListener("input", () => {
+      state.q = q.value;
+      writeState(state);
+      updateGrid(state);
+    });
+  }
+  if (cat) {
+    cat.addEventListener("change", () => {
+      state.cat = cat.value;
+      writeState(state);
+      updateGrid(state);
+    });
+  }
+  if (store) {
+    store.addEventListener("change", () => {
+      state.store = store.value;
+      writeState(state);
+      updateGrid(state);
+    });
+  }
+  if (min) {
+    min.addEventListener("change", () => {
+      state.min = parseInt(min.value, 10) || 0;
+      writeState(state);
+      updateGrid(state);
+    });
+  }
+  if (sort) {
+    sort.addEventListener("change", () => {
+      state.sort = sort.value;
+      writeState(state);
+      updateGrid(state);
+    });
+  }
+  const chips = app.querySelectorAll(".chip");
+  for (const chip of chips) {
+    chip.addEventListener("click", () => {
+      state.tier = chip.getAttribute("data-tier") || "";
+      for (const c of chips) {
+        c.classList.toggle("active", c === chip);
       }
-      if (cat && d.category !== cat) return false;
-      if (store && d.store !== store) return false;
-      if (discountPct(d) < min) return false;
-      return true;
+      writeState(state);
+      updateGrid(state);
     });
-
-    list.sort(function (a, b) {
-      if (sort === "discount") return discountPct(b) - discountPct(a);
-      if (sort === "saving") return dollarsSaved(b) - dollarsSaved(a);
-      if (sort === "price") return a.sale - b.sale;
-      var r = verdictOf(a).rank - verdictOf(b).rank;
-      return r !== 0 ? r : discountPct(b) - discountPct(a);
-    });
-
-    grid.innerHTML = list.map(cardHtml).join("");
-    empty.hidden = list.length !== 0;
-    countEl.textContent =
-      list.length + " of " + DEALS.length + " deals" +
-      (sort === "verdict" ? " — best verdict first" : "") +
-      (sort === "discount" ? " — biggest discount first" : "") +
-      (sort === "saving" ? " — biggest saving first" : "") +
-      (sort === "price" ? " — lowest price first" : "");
-
-    var bits = [];
-    if (q) bits.push('search "' + searchEl.value.trim() + '"');
-    if (cat) bits.push("category " + cat);
-    if (store) bits.push("store " + store);
-    if (min) bits.push(min + "% off or more");
-    activeEl.textContent = bits.length ? "Active filters: " + bits.join(" · ") : "";
-    if (bits.length) {
-      var clear = document.createElement("button");
-      clear.textContent = "Clear all";
-      clear.addEventListener("click", function () {
-        searchEl.value = "";
-        catEl.value = "";
-        storeEl.value = "";
-        minEl.value = "0";
-        applyFilters();
-      });
-      activeEl.appendChild(clear);
-    }
   }
+}
 
-  function route() {
-    var m = window.location.hash.match(/^#\/deal\/([a-z0-9-]+)$/);
-    if (m) showDetail(m[1]);
-    else {
-      detail.hidden = true;
-      grid.hidden = false;
-      applyFilters();
-    }
+function renderDetail(state) {
+  const deal = DEALS.find((d) => d.id === state.dealId);
+  if (!deal) {
+    window.location.hash = "";
+    renderList(state);
+    return;
   }
-
-  grid.addEventListener("click", function (ev) {
-    var link = ev.target.closest("a.store-link");
-    if (link) return;
-    var card = ev.target.closest(".card");
-    if (card) window.location.hash = "#/deal/" + card.getAttribute("data-id");
-  });
-  detail.addEventListener("click", function (ev) {
-    if (ev.target.closest("a.back")) {
-      ev.preventDefault();
-      window.location.hash = "";
-    }
-  });
-  [searchEl, catEl, storeEl, minEl, sortEl].forEach(function (el) {
-    el.addEventListener("input", applyFilters);
-    el.addEventListener("change", applyFilters);
-  });
-  window.addEventListener("hashchange", route);
-
-  // Deep-link a filtered view from the URL, e.g. ?q=headphones&store=best-buy.
-  var params = readParams();
-  if (params.q) searchEl.value = params.q;
-  if (params.cat) catEl.value = params.cat;
-  if (params.store) {
-    var match = null;
-    stores.forEach(function (s) {
-      if (s.toLowerCase().replace(/[^a-z0-9]+/g, "-") === params.store) match = s;
-    });
-    if (match) storeEl.value = match;
+  const rows = compareRows(deal);
+  const more = moreLikeThis(deal, DEALS, 3);
+  let html = '<p class="back"><a href="#">← All ' + DEALS.length + " deals</a></p>";
+  html += '<article class="detail">';
+  html += badgeHTML(deal);
+  html += "<h2>" + esc(deal.name) + "</h2>";
+  html +=
+    '<p class="meta">' +
+    esc(deal.category) +
+    " · " +
+    esc(deal.store) +
+    " · checked " +
+    esc(deal.checked) +
+    " · via " +
+    esc(deal.source) +
+    "</p>";
+  html +=
+    '<p class="price big"><strong>' +
+    money(deal.sale) +
+    "</strong> <s>was " +
+    money(deal.usual) +
+    '</s></p><p class="save big">You save ' +
+    money(dollarsSaved(deal)) +
+    " (" +
+    pctOff(deal) +
+    "% off)</p>";
+  html += "<p class=\"reason\">" + esc(deal.reason) + "</p>";
+  html +=
+    '<a class="cta" href="' +
+    esc(deal.url) +
+    '" target="_blank" rel="noopener">View at ' +
+    esc(deal.store) +
+    " →</a>";
+  html += "<section class=\"how\"><h3>How this price was checked</h3><ul>";
+  html += "<li>Source: " + esc(deal.source) + ", read on " + esc(CHECKED_DATE) + ".</li>";
+  html += "<li>Checked: " + esc(deal.checked) + ", by reading the tracker report that names the store.</li>";
+  html +=
+    "<li>Usual price: " +
+    money(deal.usual) +
+    " — the store's own list or comparable value; the discount matches the two prices.</li>";
+  html += "<li>Verdict: " + esc(deal.verdict) + " — " + esc(deal.reason) + "</li>";
+  html += "</ul></section>";
+  html += '<section class="compare"><h3>Same product at other stores</h3><table>';
+  html += "<tr><th>Store</th><th>Price</th><th></th></tr>";
+  for (const r of rows) {
+    html +=
+      "<tr><td>" +
+      esc(r.store) +
+      "</td><td>" +
+      money(r.price) +
+      "</td><td>" +
+      (r.here ? "this deal" : "") +
+      "</td></tr>";
   }
-  if (params.min) minEl.value = String(params.min);
-  if (params.sort) sortEl.value = params.sort;
-  route();
-})();
+  html += "</table><p>" + esc(bestPriceLine(deal)) + "</p></section>";
+  html += '<section class="more"><h3>More like this</h3><div class="mini-grid">';
+  for (const m of more) {
+    html += cardHTML(m);
+  }
+  html += "</div></section></article>";
+  app.innerHTML = html;
+  window.scrollTo(0, 0);
+}
+
+function route() {
+  const state = readState();
+  if (state.dealId) renderDetail(state);
+  else renderList(state);
+}
+
+window.addEventListener("hashchange", route);
+route();
